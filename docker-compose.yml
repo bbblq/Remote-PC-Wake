@@ -1,0 +1,73 @@
+name: remote-pc-wake
+services:
+  wol-agent:
+    image: bbblq/wol-panel:latest
+    container_name: remote-pc-wake
+    # 必须使用 host 网络模式：WoL 魔术包依赖局域网二层广播，bridge 隔离网络无法触达物理局域网
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      PORT: "8787"
+      BIND_HOST: "0.0.0.0"
+      PC_NAME: "My-PC"
+      # 设置开机密码后，当电脑处于关机状态点击开机键会弹出密码框校验；留空则直接唤醒
+      WAKE_PASSWORD: "change_me"
+      # 目标电脑有线网卡 MAC 地址（必填）
+      TARGET_MAC: "AA:BB:CC:DD:EE:FF"
+      # 目标电脑局域网固定 IP（用于检测开机在线状态）
+      TARGET_IP: "192.168.1.100"
+      # 所在局域网的广播地址（一般为网段最后一位 .255，如 192.168.1.255）
+      BROADCAST_IP: "192.168.1.255"
+      # Ping 不通时的 TCP 回退检测端口（如 Windows SMB 端口 139,445）
+      CHECK_TCP_PORTS: "139,445"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request, os; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '8787') + '/health', timeout=2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    x-casaos:
+      envs:
+        - container: PORT
+          description:
+            en_us: Web UI & API listen port (host network mode)
+            zh_cn: Web 面板与接口监听端口（host 网络下直接占用宿主机该端口）
+        - container: PC_NAME
+          description:
+            en_us: Display name of your target PC
+            zh_cn: 目标主机显示名称
+        - container: WAKE_PASSWORD
+          description:
+            en_us: Password required when waking from OFF state (leave empty to disable)
+            zh_cn: 关机状态下点击开机键需要输入的密码（留空则免密直接开机）
+        - container: TARGET_MAC
+          description:
+            en_us: Target PC Ethernet MAC address (e.g. AA:BB:CC:DD:EE:FF)
+            zh_cn: 目标主机有线网卡 MAC 地址
+        - container: TARGET_IP
+          description:
+            en_us: Target PC static LAN IP for online status detection
+            zh_cn: 目标主机局域网固定 IP（用于探测是否已开机）
+        - container: BROADCAST_IP
+          description:
+            en_us: LAN subnet broadcast IP (usually x.x.x.255)
+            zh_cn: 局域网广播地址（通常为网段末尾 .255）
+        - container: CHECK_TCP_PORTS
+          description:
+            en_us: Fallback TCP ports for online detection when ICMP is blocked
+            zh_cn: ICMP Ping 失败时的 TCP 回退探测端口（如 139,445）
+
+x-casaos:
+  architectures:
+    - amd64
+  main: wol-agent
+  author: bbblq
+  category: Utilities
+  index: /
+  port_map: "8787"
+  scheme: http
+  tagline:
+    en_us: Interactive 3D Wake-on-LAN Web Console
+    zh_cn: 3D 可视化远程网络唤醒（WoL）控制台
+  title:
+    en_us: Remote PC Wake
+    zh_cn: 远程开机面板 (WoL)

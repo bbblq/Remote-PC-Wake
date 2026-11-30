@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Remote PC Wake · Tower 300</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg-top: #04070d;
+      --bg-mid: #080d17;
+      --bg-bot: #03050a;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(ellipse 68% 48% at 50% 48%, rgba(148, 163, 184, 0.025), transparent 72%),
+        linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 54%, var(--bg-bot) 100%);
+      transition: background 0.65s ease;
+    }
+
+    body[data-state="online"] {
+      background:
+        radial-gradient(ellipse 60% 50% at 50% 48%, rgba(56, 189, 248, 0.10), transparent 70%),
+        radial-gradient(ellipse 46% 36% at 50% 58%, rgba(45, 212, 191, 0.06), transparent 66%),
+        linear-gradient(180deg, #070b14 0%, #0b1220 54%, #04070d 100%);
+    }
+
+    body[data-state="waking"] {
+      background:
+        radial-gradient(ellipse 60% 46% at 50% 48%, rgba(245, 158, 11, 0.09), transparent 68%),
+        linear-gradient(180deg, #080b13 0%, #0e131e 54%, #04070d 100%);
+    }
+
+    .banner {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(520px, calc(100vw - 28px));
+      display: none;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 13px;
+      line-height: 1.45;
+      background: rgba(239, 68, 68, 0.16);
+      border: 1px solid rgba(239, 68, 68, 0.38);
+      backdrop-filter: blur(12px);
+      color: #fecaca;
+      text-align: center;
+      z-index: 10;
+    }
+    .banner.show { display: block; }
+
+    /* Full-Viewport 3D WebGL Canvas */
+    .stage-3d {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+
+    .canvas-host {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      touch-action: none;
+    }
+
+    .canvas-host canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      outline: none;
+      touch-action: none;
+    }
+
+    .ambient-halo {
+      position: absolute;
+      width: 380px;
+      height: 380px;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      pointer-events: none;
+      background: radial-gradient(circle, rgba(148, 163, 184, 0.02) 0%, transparent 72%);
+      filter: blur(36px);
+      transition: all 0.7s ease;
+      z-index: 1;
+    }
+
+    body[data-state="online"] .ambient-halo {
+      background: radial-gradient(circle, rgba(186, 230, 253, 0.10) 0%, rgba(56, 189, 248, 0.05) 48%, transparent 74%);
+    }
+
+    body[data-state="waking"] .ambient-halo {
+      background: radial-gradient(circle, rgba(251, 191, 36, 0.09) 0%, rgba(56, 189, 248, 0.05) 50%, transparent 74%);
+    }
+
+    /* Compact Floating Password Popover Anchored Next to 3D Power Button */
+    .pwd-popover {
+      position: fixed;
+      top: 120px;
+      left: 120px;
+      width: 256px;
+      padding: 10px;
+      border-radius: 14px;
+      background: rgba(12, 18, 32, 0.90);
+      border: 1px solid rgba(226, 232, 240, 0.18);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.62);
+      z-index: 40;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-4px) scale(0.96);
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+    .pwd-popover.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+    .pwd-popover.shake {
+      animation: shakeX 0.34s ease;
+    }
+
+    .pwd-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pwd-input {
+      flex: 1;
+      min-width: 0;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(5, 9, 18, 0.88);
+      color: #f8fafc;
+      font-size: 16px;
+      outline: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .pwd-input:focus {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+    }
+
+    .btn-confirm {
+      flex-shrink: 0;
+      border: none;
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      color: #ffffff;
+      font-weight: 700;
+      padding: 8px 12px;
+      border-radius: 9px;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-confirm:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .pwd-error {
+      display: none;
+      margin-top: 6px;
+      font-size: 11px;
+      color: #fca5a5;
+      padding-left: 2px;
+    }
+    .pwd-error.show {
+      display: block;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(14px);
+      padding: 9px 18px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(226, 232, 240, 0.18);
+      color: #e2e8f0;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.24s ease;
+      z-index: 60;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @keyframes shakeX {
+      0%, 100% { transform: translateX(0); }
+      22% { transform: translateX(-7px); }
+      44% { transform: translateX(7px); }
+      66% { transform: translateX(-5px); }
+      88% { transform: translateX(4px); }
+    }
+  </style>
+</head>
+<body data-state="checking">
+  <div class="banner" id="errorBanner"></div>
+
+  <main class="stage-3d">
+    <div class="ambient-halo"></div>
+    <div class="canvas-host" id="canvasHost"></div>
+  </main>
+
+  <div class="pwd-popover" id="pwdPopover" role="dialog" aria-label="输入开机密码">
+    <form id="pwdForm">
+      <div class="pwd-row">
+        <input
+          class="pwd-input"
+          id="pwdInput"
+          type="password"
+          autocomplete="current-password"
+          placeholder="输入开机密码"
+          required
+        />
+        <button class="btn-confirm" id="pwdSubmitBtn" type="submit">开机</button>
+      </div>
+      <div class="pwd-error" id="pwdError"></div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module">
+    import { initTower3D } from "/static/tower3d.js?v=16";
+
+    var passwordRequired = false;
+    var body = document.body;
+    var errorBanner = document.getElementById("errorBanner");
+    var canvasHost = document.getElementById("canvasHost");
+
+    var pwdPopover = document.getElementById("pwdPopover");
+    var pwdForm = document.getElementById("pwdForm");
+    var pwdInput = document.getElementById("pwdInput");
+    var pwdError = document.getElementById("pwdError");
+    var pwdSubmitBtn = document.getElementById("pwdSubmitBtn");
+    var toastEl = document.getElementById("toast");
+
+    var wakeDeadline = 0;
+    var wakeTimer = null;
+    var toastTimer = null;
+    var isSending = false;
+    var ignoreOutsideClickUntil = 0;
+
+    var tower3d = null;
+    try {
+      tower3d = initTower3D({
+        container: canvasHost,
+        onPowerClick: function (btnPos) {
+          handlePowerAction(btnPos);
+        },
+        onCameraChange: function (btnPos) {
+          if (pwdPopover.classList.contains("open")) {
+            positionPopover(btnPos);
+          }
+        },
+      });
+    } catch (err) {
+      showError("3D WebGL 初始化失败：" + (err && err.message ? err.message : "浏览器不支持"));
+    }
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () {
+        toastEl.classList.remove("show");
+      }, 2400);
+    }
+
+    function showError(msg) {
+      if (!msg) {
+        errorBanner.classList.remove("show");
+        errorBanner.textContent = "";
+        return;
+      }
+      errorBanner.textContent = msg;
+      errorBanner.classList.add("show");
+    }
+
+    function positionPopover(btnPos) {
+      if (!btnPos) return;
+      var popW = 256;
+      var popH = pwdPopover.offsetHeight || 60;
+      var pad = 12;
+      var left = btnPos.x + 22;
+      if (left + popW > window.innerWidth - pad) {
+        left = btnPos.x - popW - 22;
+      }
+      left = Math.max(pad, Math.min(window.innerWidth - popW - pad, left));
+      var top = Math.max(pad, Math.min(window.innerHeight - popH - pad, btnPos.y - 24));
+      pwdPopover.style.left = Math.round(left) + "px";
+      pwdPopover.style.top = Math.round(top) + "px";
+    }
+
+    function applyState(state, data) {
+      body.setAttribute("data-state", state);
+      if (tower3d) {
+        tower3d.setState(state);
+      }
+
+      if (data && data.pc_name) {
+        document.title = data.pc_name + " · Tower 300";
+      }
+
+      if (tower3d && (state === "online" || state === "waking" || state === "off")) {
+        showError("");
+      }
+    }
+
+    async function fetchStatus() {
+      try {
+        var res = await fetch("/api/status", { cache: "no-store" });
+        var data = await res.json();
+        if (typeof data.password_required === "boolean") {
+          passwordRequired = data.password_required;
+        }
+        if (!res.ok || !data.ok) {
+          throw new Error((data && data.error) || ("HTTP " + res.status));
+        }
+        if (data.online) {
+          if (wakeTimer) {
+            clearTimeout(wakeTimer);
+            wakeTimer = null;
+            wakeDeadline = 0;
+            showToast("电脑已成功开机上线");
+          }
+          applyState("online", data);
+        } else if (wakeDeadline > Date.now()) {
+          applyState("waking", data);
+        } else {
+          if (wakeTimer) {
+            clearTimeout(wakeTimer);
+            wakeTimer = null;
+            wakeDeadline = 0;
+            showToast("等待上线超时，请确认主机状态");
+          }
+          applyState("off", data);
+        }
+        return data;
+      } catch (err) {
+        showError(err && err.message ? err.message : "状态查询失败");
+        if (wakeDeadline <= Date.now()) {
+          applyState("error", null);
+        }
+        return null;
+      }
+    }
+
+    function scheduleWakePoll() {
+      if (wakeTimer) clearTimeout(wakeTimer);
+      if (wakeDeadline <= Date.now()) return;
+      wakeTimer = setTimeout(async function () {
+        var data = await fetchStatus();
+        if (data && data.online) return;
+        if (wakeDeadline > Date.now()) {
+          scheduleWakePoll();
+        } else {
+          applyState("off", data);
+          showToast("90 秒内未检测到上线");
+        }
+      }, 2000);
+    }
+
+    function openPasswordPopover(btnPos) {
+      pwdError.textContent = "";
+      pwdError.classList.remove("show");
+      pwdInput.value = "";
+      pwdPopover.classList.remove("shake");
+      positionPopover(btnPos || (tower3d && tower3d.getPowerButtonScreenPos()));
+      ignoreOutsideClickUntil = Date.now() + 180;
+      pwdPopover.classList.add("open");
+      setTimeout(function () {
+        pwdInput.focus();
+      }, 40);
+    }
+
+    function closePasswordPopover() {
+      pwdPopover.classList.remove("open");
+      pwdError.textContent = "";
+      pwdError.classList.remove("show");
+      pwdInput.blur();
+      window.scrollTo(0, 0);
+    }
+
+    pwdInput.addEventListener("blur", function () {
+      window.scrollTo(0, 0);
+    });
+
+    async function sendWakeRequest(password) {
+      if (isSending) return false;
+      isSending = true;
+      pwdSubmitBtn.disabled = true;
+      try {
+        var res = await fetch("/api/wake", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: password || "" }),
+        });
+        var data = await res.json();
+        if (res.status === 403 && data && data.invalid_password) {
+          pwdError.textContent = data.error || "密码错误，请重试";
+          pwdError.classList.add("show");
+          pwdPopover.classList.remove("shake");
+          void pwdPopover.offsetWidth;
+          pwdPopover.classList.add("shake");
+          pwdInput.select();
+          return false;
+        }
+        if (!res.ok || !data.ok) {
+          throw new Error((data && data.error) || ("HTTP " + res.status));
+        }
+        closePasswordPopover();
+        wakeDeadline = Date.now() + 90000;
+        applyState("waking", data);
+        scheduleWakePoll();
+        return true;
+      } catch (err) {
+        var msg = err && err.message ? err.message : "唤醒请求失败";
+        if (pwdPopover.classList.contains("open")) {
+          pwdError.textContent = msg;
+          pwdError.classList.add("show");
+        } else {
+          showError(msg);
+        }
+        return false;
+      } finally {
+        isSending = false;
+        pwdSubmitBtn.disabled = false;
+      }
+    }
+
+    function handlePowerAction(btnPos) {
+      var currentState = body.getAttribute("data-state");
+      if (currentState === "online") {
+        showToast("电脑已处于开机状态");
+        return;
+      }
+      if (currentState === "waking") {
+        return;
+      }
+      if (passwordRequired) {
+        if (pwdPopover.classList.contains("open")) {
+          closePasswordPopover();
+        } else {
+          openPasswordPopover(btnPos);
+        }
+      } else {
+        sendWakeRequest("");
+      }
+    }
+
+    document.addEventListener("pointerdown", function (e) {
+      if (!pwdPopover.classList.contains("open")) return;
+      if (Date.now() < ignoreOutsideClickUntil) return;
+      if (!pwdPopover.contains(e.target)) {
+        closePasswordPopover();
+      }
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && pwdPopover.classList.contains("open")) {
+        closePasswordPopover();
+      }
+    });
+
+    pwdForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      sendWakeRequest(pwdInput.value);
+    });
+
+    setInterval(function () {
+      if (document.visibilityState === "visible" && wakeDeadline <= Date.now()) {
+        fetchStatus();
+      }
+    }, 15000);
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") {
+        fetchStatus();
+      }
+    });
+
+    fetchStatus();
+  </script>
+</body>
+</html>
